@@ -15,10 +15,16 @@ internal sealed class RaidLootFilter(LoadoutSettings settings, TemplateTable tem
         .Where(MongoId.IsValidMongoId).Select(id => new MongoId(id)).ToArray();
     private readonly HashSet<int> armorClasses = settings.Roles.Select(role => role.ArmorClass).OfType<int>()
         .Where(grade => grade is >= 1 and <= 6).ToHashSet();
+    private readonly bool meleeSelected = settings.Roles.Any(role => role.MeleeOnly);
+    private readonly bool noArmorSelected = settings.Roles.Any(role => role.NoArmor);
+    private readonly bool noGrenadesForAll = settings.Roles.All(role => role.NoGrenades || role.MeleeOnly);
 
-    private bool FilterWeapons => settings.FilterRaidLoot && (weaponIds.Count > 0 || weaponCategories.Length > 0);
-    private bool FilterArmor => settings.FilterRaidLoot && (armorIds.Count > 0 || armorClasses.Count > 0);
-    internal bool Enabled => FilterWeapons || FilterArmor;
+    private bool HasFirearms => weaponIds.Count > 0 || weaponCategories.Length > 0;
+    private bool HasArmor => armorIds.Count > 0 || armorClasses.Count > 0;
+    private bool FilterWeapons => settings.FilterRaidLoot && (HasFirearms || meleeSelected);
+    private bool FilterArmor => settings.FilterRaidLoot && (HasArmor || noArmorSelected);
+    private bool FilterGrenades => settings.FilterRaidLoot && (noGrenadesForAll || (meleeSelected && !HasFirearms));
+    internal bool Enabled => FilterWeapons || FilterArmor || FilterGrenades;
 
     private static HashSet<string> Ids(IEnumerable<string?> ids) => ids.OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -53,7 +59,7 @@ internal sealed class RaidLootFilter(LoadoutSettings settings, TemplateTable tem
 
         var frontPlates = new Dictionary<string, MongoId>(StringComparer.Ordinal);
         var armorWithAttachments = new HashSet<string>(StringComparer.Ordinal);
-        if (FilterArmor)
+        if (FilterArmor && HasArmor)
         {
             foreach (var item in gear)
             {
@@ -82,9 +88,17 @@ internal sealed class RaidLootFilter(LoadoutSettings settings, TemplateTable tem
             {
                 return weaponIds.Contains(id.ToString()) || weaponCategories.Any(category => items.IsOfBaseclass(id, category));
             }
+            if (FilterGrenades && items.IsOfBaseclass(id, BaseClasses.THROW_WEAP))
+            {
+                return false;
+            }
             if (!FilterArmor)
             {
                 return true;
+            }
+            if (!HasArmor)
+            {
+                return !GearCatalog.IsProtectiveGear(id, templates, items);
             }
 
             var grade = GearCatalog.BuiltInGrade(id, templates);

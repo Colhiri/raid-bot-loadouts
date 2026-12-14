@@ -17,7 +17,7 @@ using Path = System.IO.Path;
 
 namespace RaidBotLoadouts;
 
-internal sealed record BotLoadout(LoadoutSettings Settings, ArmorSelection? Armor);
+internal sealed record BotLoadout(LoadoutSettings Settings, ArmorSelection? Armor, bool MeleeOnly, bool NoArmor, bool NoGrenades);
 
 [Injectable(InjectionType.Singleton)]
 public sealed class LoadoutService(
@@ -33,11 +33,17 @@ public sealed class LoadoutService(
         Path.Combine(modHelper.GetAbsolutePathToModFolder(Assembly.GetExecutingAssembly()), "settings"));
     private readonly object saveLock = new();
 
+    private static T ProfileRequired<T>() where T : LoadoutReply, new() => new()
+    {
+        Error = "Открой игру с профилем SPT.",
+        EnglishError = "Start the game with an SPT profile."
+    };
+
     internal EditorReply OpenEditor(MongoId sessionId)
     {
         if (!profiles.GetProfiles().ContainsKey(sessionId))
         {
-            return new EditorReply { Error = "Открой игру с профилем SPT." };
+            return ProfileRequired<EditorReply>();
         }
 
         return new EditorReply
@@ -54,12 +60,16 @@ public sealed class LoadoutService(
     {
         if (!profiles.GetProfiles().ContainsKey(sessionId))
         {
-            return new SaveReply { Error = "Открой игру с профилем SPT." };
+            return ProfileRequired<SaveReply>();
         }
 
         if (requested is null || !IsValid(requested.Scavs) || !IsValid(requested.Pmcs) || !IsValid(requested.Bosses))
         {
-            return new SaveReply { Error = "В комплекте есть недоступное оружие или броня." };
+            return new SaveReply
+            {
+                Error = "В комплекте есть недоступное оружие или броня.",
+                EnglishError = "A weapon or armor item in this loadout is unavailable."
+            };
         }
 
         lock (saveLock)
@@ -77,7 +87,11 @@ public sealed class LoadoutService(
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 logger.Warning($"Could not save bot loadouts: {exception.Message}");
-                return new SaveReply { Error = "Серверу не удалось записать настройки." };
+                return new SaveReply
+                {
+                    Error = "Серверу не удалось записать настройки.",
+                    EnglishError = "The server could not save your settings."
+                };
             }
         }
     }
@@ -99,8 +113,8 @@ public sealed class LoadoutService(
             _ => null
         };
 
-        var weapon = SelectGear(selection, current, SelectWeapon);
-        var armor = SelectGear(selection, current, SelectArmor);
+        var (weapon, meleeOnly) = SelectGear(selection, current, role => (SelectWeapon(role), role.MeleeOnly));
+        var (armor, noArmor) = SelectGear(selection, current, role => (SelectArmor(role), role.NoArmor));
         var inventory = bot.BotInventory;
         var chances = bot.BotChances.EquipmentChances;
         if (weapon is not null)
@@ -129,19 +143,20 @@ public sealed class LoadoutService(
             SetEquipment(inventory, chances, armor.Entry.Slot, armor.Entry);
         }
 
-        return new BotLoadout(current, armor);
+        return new BotLoadout(current, armor, meleeOnly, noArmor, meleeOnly || selection?.NoGrenades == true);
     }
 
-    private static T? SelectGear<T>(RoleLoadout? preferred, LoadoutSettings current, Func<RoleLoadout, T?> select) where T : class
+    private static (T? Item, bool Restricted) SelectGear<T>(RoleLoadout? preferred, LoadoutSettings current,
+        Func<RoleLoadout, (T? Item, bool Restricted)> select) where T : class
     {
-        var explicitGear = preferred is null ? null : select(preferred);
-        if (explicitGear is not null || !current.FilterRaidLoot)
+        var explicitGear = preferred is null ? default : select(preferred);
+        if (explicitGear.Restricted || explicitGear.Item is not null || !current.FilterRaidLoot)
         {
             return explicitGear;
         }
 
-        var allowed = current.Roles.Select(select).OfType<T>().ToArray();
-        return allowed.Length == 0 ? null : allowed[Random.Shared.Next(allowed.Length)];
+        var allowed = current.Roles.Select(select).Where(gear => gear.Restricted || gear.Item is not null).ToArray();
+        return allowed.Length == 0 ? default : allowed[Random.Shared.Next(allowed.Length)];
     }
 
     private GearEntry? SelectWeapon(RoleLoadout role)
@@ -173,7 +188,22 @@ public sealed class LoadoutService(
         }
 
         var equipment = equipmentId.ToString();
+        if (loadout.MeleeOnly || loadout.NoArmor || loadout.NoGrenades)
+        {
+            var removed = gear.Where(item =>
+                (loadout.MeleeOnly && items.IsOfBaseclass(item.Template, BaseClasses.WEAPON))
+                || (loadout.NoGrenades && items.IsOfBaseclass(item.Template, BaseClasses.THROW_WEAP))
+                || (loadout.NoArmor && GearCatalog.IsProtectiveGear(item.Template, templates, items)));
+            RaidLootFilter.RemoveBranches(gear, removed.Select(item => item.Id));
+        }
+
         var equipped = gear.Where(item => item.ParentId == equipment).ToArray();
+        if (loadout.MeleeOnly && !equipped.Any(item => item.SlotId == nameof(EquipmentSlots.Scabbard)))
+        {
+            gear.Add(new Item { Id = new MongoId(), Template = ItemTpl.KNIFE_ER_FULCRUM_BAYONET,
+                ParentId = equipment, SlotId = nameof(EquipmentSlots.Scabbard) });
+        }
+
         var armor = loadout.Armor;
         if (armor is not null &&
             equipped.FirstOrDefault(item => item.Template == armor.Entry.Id && item.SlotId == armor.Entry.Slot.ToString()) is { } vest)
@@ -261,6 +291,8 @@ public sealed class LoadoutService(
         lootFilters.GetValue(current, value => new RaidLootFilter(value, templates, items));
 
     private bool IsValid(RoleLoadout? role) => role is not null
+        && (!role.MeleeOnly || (role.Weapon is null && role.WeaponCategory is null))
+        && (!role.NoArmor || (role.Armor is null && role.ArmorClass is null))
         && (role.Weapon is null || (role.WeaponCategory is null && catalog.Value.WeaponById.ContainsKey(role.Weapon)))
         && (role.WeaponCategory is null || catalog.Value.WeaponsByCategory.ContainsKey(role.WeaponCategory))
         && (role.Armor is null || (role.ArmorClass is null && catalog.Value.ArmorById.ContainsKey(role.Armor)))

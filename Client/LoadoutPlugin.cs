@@ -19,6 +19,8 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
     private const int RowHeight = 25;
     private static readonly Color PanelColor = new(0.08f, 0.10f, 0.12f, 1f);
     private static MatchmakerOfflineRaidScreen? preRaidScreen;
+    private static LoadoutText CurrentText => LoadoutText.ForCulture(EFT.LocalizationManager.Instance?.Culture);
+    private LoadoutText text = LoadoutText.English;
     private ConfigEntry<KeyboardShortcut> shortcut = null!;
     private Harmony harmony = null!;
     private CanvasGroup? blockedScreen;
@@ -44,6 +46,7 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
         var show = AccessTools.GetDeclaredMethods(typeof(MatchmakerOfflineRaidScreen))
             .Single(method => method.Name == nameof(MatchmakerOfflineRaidScreen.Show) && method.GetParameters().Length == 1);
         harmony.Patch(show, postfix: new HarmonyMethod(typeof(LoadoutPlugin), nameof(OnPreRaidScreenShown)));
+        harmony.PatchAll(typeof(LoadoutPlugin).Assembly);
         Logger.LogInfo("Raid Bot Loadouts is ready.");
     }
 
@@ -56,7 +59,12 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
         if (loading is { IsCompleted: true } load)
         {
             editor = Result(load);
-            error = editor?.Error ?? (editor?.Settings is null ? "Серверная часть мода недоступна." : null);
+            error = text.Error(editor) ?? (editor?.Settings is null ? text.NoServer : null);
+            if (editor?.Settings is not null)
+            {
+                text.SortModels(editor.Weapons);
+                text.SortModels(editor.Armor);
+            }
             loading = null;
         }
 
@@ -70,7 +78,7 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
             }
             else
             {
-                error = reply?.Error ?? "Сохранение не подтверждено сервером. Попробуй ещё раз.";
+                error = text.Error(reply) ?? text.SaveFailed;
             }
         }
 
@@ -103,6 +111,7 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
 
     private void Open()
     {
+        text = CurrentText;
         open = true;
         blockedScreen = preRaidScreen!.GetComponent<CanvasGroup>() ?? preRaidScreen.gameObject.AddComponent<CanvasGroup>();
         previousRaycastSetting = blockedScreen.blocksRaycasts;
@@ -162,9 +171,9 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
                 GUI.color = PanelColor;
                 GUI.DrawTexture(bounds, Texture2D.whiteTexture);
                 GUI.color = previousColor;
-                GUI.ModalWindow(LoadoutProtocol.ModId.GetHashCode(), bounds, DrawEditor, "Экипировка ботов · следующий рейд");
+                GUI.ModalWindow(LoadoutProtocol.ModId.GetHashCode(), bounds, DrawEditor, text.Title);
             }
-            else if (GUI.Button(new Rect(22, 76, 206, 32), $"Экипировка ботов  [{shortcut.Value.MainKey}]"))
+            else if (GUI.Button(new Rect(22, 76, 206, 32), $"{CurrentText.Menu}  [{shortcut.Value.MainKey}]"))
             {
                 Open();
             }
@@ -184,15 +193,15 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
         {
             var previousEnabled = GUI.enabled;
             GUI.enabled = saving is null;
-            DrawRow("Группа", () => GUILayout.Label("Оружие"), () => GUILayout.Label("Бронежилет / бронеразгрузка"));
-            DrawRole("Дикие", settings.Scavs);
-            DrawRole("ЧВК", settings.Pmcs);
-            DrawRole("Боссы", settings.Bosses);
+            DrawRow(text.Group, () => GUILayout.Label(text.Weapon), () => GUILayout.Label(text.Armor), () => GUILayout.Label(text.NoGrenades));
+            DrawRole(text.Scavs, settings.Scavs);
+            DrawRole(text.Pmcs, settings.Pmcs);
+            DrawRole(text.Bosses, settings.Bosses);
             GUILayout.Space(5);
-            settings.Ushankas = GUILayout.Toggle(settings.Ushankas, $"Ушанки у всех ботов · {(settings.Ushankas ? "ВКЛ" : "ВЫКЛ")}");
+            settings.Ushankas = GUILayout.Toggle(settings.Ushankas, $"{text.Ushankas} · {text.Toggle(settings.Ushankas)}");
             settings.FilterRaidLoot = GUILayout.Toggle(settings.FilterRaidLoot,
-                $"Только выбранное оружие и броня в рейде · {(settings.FilterRaidLoot ? "ВКЛ" : "ВЫКЛ")}");
-            GUILayout.Label("С фильтром пустые поля используют выбор других групп.");
+                $"{text.LootFilter} · {text.Toggle(settings.FilterRaidLoot)}");
+            GUILayout.Label(text.FilterHint);
             if (selectedRole is not null)
             {
                 DrawChoices();
@@ -201,7 +210,7 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
         }
         else
         {
-            GUILayout.Label(loading is null ? "Каталог недоступен." : "Загрузка оружия и брони…");
+            GUILayout.Label(loading is null ? text.NoCatalog : text.Loading);
         }
 
         GUILayout.FlexibleSpace();
@@ -212,17 +221,17 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
 
         GUILayout.BeginHorizontal();
         GUI.enabled = saving is null;
-        if (GUILayout.Button("Закрыть", GUILayout.Width(116), GUILayout.Height(28)))
+        if (GUILayout.Button(text.Close, GUILayout.Width(116), GUILayout.Height(28)))
         {
             Close();
         }
         GUILayout.FlexibleSpace();
-        if (editor?.Settings is { } edited && GUILayout.Button(saving is null ? "Сохранить" : "Сохраняю…", GUILayout.Width(144), GUILayout.Height(28)))
+        if (editor?.Settings is { } edited && GUILayout.Button(saving is null ? text.Save : text.Saving, GUILayout.Width(144), GUILayout.Height(28)))
         {
             error = null;
             saving = Save(edited);
         }
-        else if (editor?.Settings is null && loading is null && GUILayout.Button("Повторить", GUILayout.Width(144), GUILayout.Height(28)))
+        else if (editor?.Settings is null && loading is null && GUILayout.Button(text.Retry, GUILayout.Width(144), GUILayout.Height(28)))
         {
             BeginLoad();
         }
@@ -231,28 +240,48 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
         GUILayout.Space(4);
     }
 
-    private static void DrawRow(string title, Action left, Action right)
+    private static void DrawRow(string title, Action left, Action right, Action grenades)
     {
         GUILayout.BeginHorizontal();
         GUILayout.Label(title, GUILayout.Width(78), GUILayout.Height(25));
-        GUILayout.BeginVertical(GUILayout.Width(266));
+        GUILayout.BeginVertical(GUILayout.Width(218));
         left();
         GUILayout.EndVertical();
-        GUILayout.BeginVertical(GUILayout.Width(266));
+        GUILayout.BeginVertical(GUILayout.Width(218));
         right();
+        GUILayout.EndVertical();
+        GUILayout.BeginVertical(GUILayout.Width(96));
+        grenades();
         GUILayout.EndVertical();
         GUILayout.EndHorizontal();
     }
 
     private void DrawRole(string title, RoleLoadout role) => DrawRow(title,
-        () => PickButton(title, role, weapon: true), () => PickButton(title, role, weapon: false));
+        () => PickButton(title, role, weapon: true), () => PickButton(title, role, weapon: false), () =>
+        {
+            var enabled = GUI.enabled;
+            GUI.enabled = enabled && !role.MeleeOnly;
+            var noGrenades = GUILayout.Toggle(role.NoGrenades || role.MeleeOnly,
+                new GUIContent("", text.GrenadeHint), GUILayout.Height(25));
+            GUI.enabled = enabled;
+            if (!role.MeleeOnly)
+            {
+                role.NoGrenades = noGrenades;
+            }
+        });
 
     private void PickButton(string title, RoleLoadout role, bool weapon)
     {
         var id = weapon ? role.WeaponCategory ?? role.Weapon : role.Armor;
         var options = weapon && role.WeaponCategory is not null ? editor!.WeaponCategories : Models(weapon);
-        var label = !weapon && role.ArmorClass is { } grade ? $"Класс {grade}" : id is null ? "По умолчанию"
-            : options.FirstOrDefault(item => item.Id == id)?.Name ?? "Предмет недоступен";
+        var label = (weapon, role.MeleeOnly, role.NoArmor, role.ArmorClass) switch
+        {
+            (true, true, _, _) => text.SpecialMode(weapon),
+            (false, _, true, _) => text.SpecialMode(weapon),
+            (false, _, _, int grade) => text.Grade(grade),
+            _ when id is null => text.Default,
+            _ => text.Name(options.FirstOrDefault(item => item.Id == id))
+        };
         if (!GUILayout.Button(new GUIContent(label, label), GUILayout.Height(25)))
         {
             return;
@@ -261,7 +290,7 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
         selectedRole = role;
         pickingWeapon = weapon;
         pickingModel = weapon ? role.Weapon is not null : role.Armor is not null;
-        selectionTitle = $"{title} · {(weapon ? "оружие" : "броня")}";
+        selectionTitle = $"{title} · {(weapon ? text.Weapon : text.Armor)}";
         ResetSearch();
         GUIUtility.ExitGUI();
     }
@@ -280,12 +309,16 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
         GUILayout.Space(8);
         GUILayout.BeginHorizontal();
         GUILayout.Label(selectionTitle, GUILayout.ExpandWidth(true));
-        if (GUILayout.Button("По умолчанию", GUILayout.Width(128)))
+        if (GUILayout.Button(text.SpecialMode(pickingWeapon), GUILayout.Width(168)))
+        {
+            Select(null, specialMode: true);
+        }
+        if (GUILayout.Button(text.Default, GUILayout.Width(128)))
         {
             Select(null);
         }
         GUILayout.EndHorizontal();
-        var mode = GUILayout.Toolbar(pickingModel ? 1 : 0, [pickingWeapon ? "Категория" : "Класс брони", "Модель"]);
+        var mode = GUILayout.Toolbar(pickingModel ? 1 : 0, [pickingWeapon ? text.Category : text.ArmorClass, text.Model]);
         if (pickingModel != (mode == 1))
         {
             pickingModel = mode == 1;
@@ -300,7 +333,7 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
         }
 
         GUILayout.BeginHorizontal();
-        GUILayout.Label("Поиск", GUILayout.Width(62));
+        GUILayout.Label(text.Search, GUILayout.Width(62));
         var query = GUILayout.TextField(search, maxLength: 100, GUILayout.ExpandWidth(true));
         if (query != search)
         {
@@ -323,7 +356,7 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
         for (var index = 0; index < modelMatches.Length; index++)
         {
             var item = modelMatches[index];
-            if (GUI.Button(new Rect(0, index * RowHeight, content.width, RowHeight - 2), item.Name))
+            if (GUI.Button(new Rect(0, index * RowHeight, content.width, RowHeight - 2), text.Name(item)))
             {
                 GUI.EndScrollView();
                 Select(item.Id);
@@ -331,7 +364,7 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
         }
         if (modelMatches.Length == 0)
         {
-            GUI.Label(new Rect(8, 0, content.width - 8, RowHeight), "Ничего не найдено.");
+            GUI.Label(new Rect(8, 0, content.width - 8, RowHeight), text.NoResults);
         }
         GUI.EndScrollView();
     }
@@ -339,13 +372,13 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
     private void DrawGroups()
     {
         var choices = pickingWeapon ? editor!.WeaponCategories
-            : editor!.ArmorClasses.Select(grade => new GearChoice { Id = grade.ToString(CultureInfo.InvariantCulture), Name = $"Класс {grade}" }).ToArray();
+            : editor!.ArmorClasses.Select(grade => new GearChoice { Id = grade.ToString(CultureInfo.InvariantCulture), Name = text.Grade(grade) }).ToArray();
         for (var index = 0; index < choices.Length; index += 2)
         {
             GUILayout.BeginHorizontal();
             for (var column = index; column < Math.Min(index + 2, choices.Length); column++)
             {
-                if (GUILayout.Button(choices[column].Name, GUILayout.Width(312), GUILayout.Height(23)))
+                if (GUILayout.Button(text.Name(choices[column]), GUILayout.Width(312), GUILayout.Height(23)))
                 {
                     Select(choices[column].Id);
                 }
@@ -368,17 +401,19 @@ public sealed class LoadoutPlugin : BaseUnityPlugin
         return key.ToString();
     }
 
-    private void Select(string? id)
+    private void Select(string? id, bool specialMode = false)
     {
         if (pickingWeapon)
         {
             selectedRole!.Weapon = pickingModel ? id : null;
             selectedRole.WeaponCategory = pickingModel ? null : id;
+            selectedRole.MeleeOnly = specialMode;
         }
         else
         {
             selectedRole!.Armor = pickingModel ? id : null;
             selectedRole.ArmorClass = !pickingModel && id is not null ? int.Parse(id, CultureInfo.InvariantCulture) : null;
+            selectedRole.NoArmor = specialMode;
         }
         selectedRole = null;
         GUI.FocusControl(null);

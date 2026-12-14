@@ -12,20 +12,20 @@ internal sealed record ArmorSelection(GearEntry Entry, int? Grade);
 
 internal sealed class GearCatalog
 {
-    private static readonly (MongoId Id, string Label)[] Categories =
+    private static readonly (MongoId Id, string Label, string EnglishLabel)[] Categories =
     [
-        (BaseClasses.SHOTGUN, "Дробовики"),
-        (BaseClasses.ASSAULT_RIFLE, "Штурмовые винтовки"),
-        (BaseClasses.ASSAULT_CARBINE, "Штурмовые карабины"),
-        (BaseClasses.SMG, "Пистолеты-пулемёты"),
-        (BaseClasses.MARKSMAN_RIFLE, "Марксманские винтовки"),
-        (BaseClasses.SNIPER_RIFLE, "Снайперские винтовки"),
-        (BaseClasses.MACHINE_GUN, "Пулемёты"),
-        (BaseClasses.PISTOL, "Пистолеты"),
-        (BaseClasses.REVOLVER, "Револьверы"),
-        (BaseClasses.GRENADE_LAUNCHER, "Гранатомёты"),
-        (BaseClasses.ROCKET_LAUNCHER, "Ракетницы"),
-        (BaseClasses.SPECIAL_WEAPON, "Специальное оружие")
+        (BaseClasses.SHOTGUN, "Дробовики", "Shotguns"),
+        (BaseClasses.ASSAULT_RIFLE, "Штурмовые винтовки", "Assault rifles"),
+        (BaseClasses.ASSAULT_CARBINE, "Штурмовые карабины", "Assault carbines"),
+        (BaseClasses.SMG, "Пистолеты-пулемёты", "Submachine guns"),
+        (BaseClasses.MARKSMAN_RIFLE, "Марксманские винтовки", "Marksman rifles"),
+        (BaseClasses.SNIPER_RIFLE, "Снайперские винтовки", "Sniper rifles"),
+        (BaseClasses.MACHINE_GUN, "Пулемёты", "Machine guns"),
+        (BaseClasses.PISTOL, "Пистолеты", "Pistols"),
+        (BaseClasses.REVOLVER, "Револьверы", "Revolvers"),
+        (BaseClasses.GRENADE_LAUNCHER, "Гранатомёты", "Grenade launchers"),
+        (BaseClasses.ROCKET_LAUNCHER, "Ракетницы", "Flare guns"),
+        (BaseClasses.SPECIAL_WEAPON, "Специальное оружие", "Special weapons")
     ];
 
     internal Dictionary<string, GearEntry> WeaponById { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -50,7 +50,7 @@ internal sealed class GearCatalog
             AddSlot(ArmorById, source, EquipmentSlots.TacticalVest, id => IsBodyArmor(id, templates, items));
         }
 
-        foreach (var (category, _) in Categories)
+        foreach (var (category, _, _) in Categories)
         {
             var entries = WeaponById.Values.Where(entry => items.IsOfBaseclass(entry.Id, category)).ToArray();
             if (entries.Length > 0)
@@ -60,7 +60,10 @@ internal sealed class GearCatalog
         }
 
         WeaponCategories = Categories.Where(category => WeaponsByCategory.ContainsKey(category.Id.ToString()))
-            .Select(category => new GearChoice { Id = category.Id.ToString(), Name = category.Label }).ToArray();
+            .Select(category => new GearChoice
+            {
+                Id = category.Id.ToString(), Name = category.Label, EnglishName = category.EnglishLabel
+            }).ToArray();
         ArmorByClass = ArmorById.Values.SelectMany(entry => ArmorGrades(entry).Select(grade => (Grade: grade, Entry: entry)))
             .GroupBy(variant => variant.Grade)
             .ToDictionary(group => group.Key, group => group.Select(variant => variant.Entry).ToArray());
@@ -97,16 +100,21 @@ internal sealed class GearCatalog
             }
         }
 
+        static string? NonBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
         GearChoice[] Choices(Dictionary<string, GearEntry> catalog) => catalog.Select(pair =>
         {
             var nameKey = $"{pair.Key} Name";
             var shortKey = $"{pair.Key} ShortName";
             var templateName = templates.Items[pair.Value.Id].Name;
+            var englishName = NonBlank(english.GetValueOrDefault(nameKey)) ?? NonBlank(english.GetValueOrDefault(shortKey));
             return new GearChoice
             {
                 Id = pair.Key,
-                Name = russian.GetValueOrDefault(nameKey) ?? english.GetValueOrDefault(nameKey) ?? templateName ?? pair.Key,
-                SearchText = string.Join(" ", russian.GetValueOrDefault(shortKey), english.GetValueOrDefault(nameKey),
+                Name = NonBlank(russian.GetValueOrDefault(nameKey)) ?? englishName ?? NonBlank(templateName) ?? pair.Key,
+                EnglishName = englishName,
+                // Older clients search Name and SearchText only.
+                SearchText = string.Join(" ", russian.GetValueOrDefault(shortKey), englishName,
                     english.GetValueOrDefault(shortKey), templateName, pair.Key)
             };
         }).OrderBy(choice => choice.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
@@ -142,4 +150,10 @@ internal sealed class GearCatalog
         || (items.IsOfBaseclass(id, BaseClasses.VEST)
             && (BuiltInGrade(id, templates) > 0
                 || templates.Items.GetValueOrDefault(id)?.Properties?.Slots?.Any(slot => IsFrontPlate(slot.Name)) == true));
+
+    internal static bool IsProtectiveGear(MongoId id, TemplateTable templates, ItemHelper items) =>
+        BuiltInGrade(id, templates) > 0 || items.IsOfBaseclass(id, BaseClasses.ARMOR_PLATE) || IsBodyArmor(id, templates, items)
+        // Modular helmets can get all their protection from required default inserts.
+        || templates.Items.GetValueOrDefault(id)?.Properties?.Slots?.Any(slot => slot.Required == true
+            && slot.Properties?.Filters?.Any(filter => filter.Plate is { } plate && Grade(plate, templates) > 0) == true) == true;
 }
