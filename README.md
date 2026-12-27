@@ -1,6 +1,6 @@
 # Fast Bot Loadouts
 
-A lightweight way to change weapons and armor for Scavs, PMCs, and bosses before a raid in SPT 4.1.6. Press **F10**, pick the gear for each group, and save. For a shotgun raid, pick **Shotguns** and an armor class for all three groups.
+A lightweight way to change weapons and armor for Scavs, PMCs, and bosses before a raid in SPT 4.1.7. Press **F10**, pick the gear for each group, and save. For a shotgun raid, pick **Shotguns** and an armor class for all three groups.
 
 [Инструкция на русском](README.ru.md) · [Downloads](https://github.com/Colhiri/raid-bot-loadouts/releases/latest)
 
@@ -13,14 +13,14 @@ A lightweight way to change weapons and armor for Scavs, PMCs, and bosses before
 ## Install
 
 1. Close the game and the SPT server.
-2. Download the release ZIP and extract it beside `EscapeFromTarkov.exe`. Merge the `BepInEx` and `SPT_Runtime` folders.
+2. Copy `BepInEx` and `SPT_Runtime` alongside `EscapeFromTarkov.exe`. Merge the folders and replace both mod DLLs. Keep `SPT_Runtime/user/mods/RaidBotLoadouts/settings` to preserve your choices.
 3. Start the server and the game. Choose a map and continue to the raid settings screen.
 
-This release is for **SPT 4.1.6**. It uses the client and server libraries included with SPT.
+Version **1.2.1** is for **SPT 4.1.7**. For SPT 4.1.6 use [1.2.0](https://github.com/Colhiri/raid-bot-loadouts/releases/tag/v1.2.0).
 
 ## Use
 
-Press **F10** or click **Bot Loadouts** on the raid settings screen. The menu uses Russian when the game is set to Russian and English for all other languages. Install both the client and server files from this ZIP to get translated item names and error messages.
+Press **F10** or click **Bot Loadouts** on the raid settings screen. The menu uses Russian when the game is set to Russian and English for all other languages. Install both the client and server files from the same release to get translated item names and error messages.
 
 To change the shortcut, open **F12 → Raid Bot Loadouts → Open loadout editor**.
 
@@ -49,11 +49,11 @@ Close the game and server and remove `BepInEx/plugins/RaidBotLoadouts` and `SPT_
 
 ## Build
 
-Use the .NET 10 SDK and an SPT 4.1.6 installation.
+Use the .NET 10 SDK and an SPT 4.1.7 installation.
 
 ```powershell
-dotnet build Client -c Release -p:SptRoot=C:/Games/SPT-4.1.6
-dotnet build Server -c Release -p:SptRoot=C:/Games/SPT-4.1.6
+dotnet build Client -c Release -p:SptRoot=C:/Games/SPT-4.1.7
+dotnet build Server -c Release -p:SptRoot=C:/Games/SPT-4.1.7
 ```
 
 [MIT License](LICENSE)

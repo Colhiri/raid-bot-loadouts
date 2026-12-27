@@ -22,7 +22,7 @@ public sealed record Metadata : IModMetadata
     public string Name { get; init; } = "Raid Bot Loadouts";
     public string Author { get; init; } = "ColhiruX";
     public SemanticVersioning.Version Version { get; init; } = new(LoadoutProtocol.Version);
-    public SemanticVersioning.Range SptVersion { get; init; } = new("=4.1.6");
+    public SemanticVersioning.Range SptVersion { get; init; } = new("=4.1.7");
     public bool HasPrepatcher { get; init; }
     public string License { get; init; } = "MIT";
     public List<string>? Contributors { get; init; }
